@@ -18,6 +18,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,500&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="/audience.js" defer></script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="auth-pending">
@@ -216,6 +217,51 @@
         <p class="as-hint">Comptes créés sur le site.</p>
       </article>
     </div>
+    <div class="au" id="audience" hidden>
+      <h2 class="au-title">Audience du site</h2>
+      <div class="au-bar">
+        <div class="au-range" id="auRange" role="group" aria-label="Période">
+          <button type="button" data-days="7">7 jours</button>
+          <button type="button" data-days="30" class="on">30 jours</button>
+          <button type="button" data-days="90">90 jours</button>
+          <button type="button" data-days="365">12 mois</button>
+        </div>
+        <div class="au-custom">
+          <label>Du <input type="date" id="auFrom"></label>
+          <label>au <input type="date" id="auTo"></label>
+          <button type="button" class="btn btn-ghost btn-small" id="auApply">Appliquer</button>
+        </div>
+      </div>
+      <p class="as-status" id="auStatus"></p>
+      <div class="au-kpis">
+        <article class="au-kpi"><p class="as-label">Visiteurs uniques</p><p class="au-num" id="auVisitors">–</p></article>
+        <article class="au-kpi"><p class="as-label">Visites</p><p class="au-num" id="auVisits">–</p></article>
+        <article class="au-kpi"><p class="as-label">Pages vues</p><p class="au-num" id="auViews">–</p></article>
+        <article class="au-kpi"><p class="as-label">Durée moyenne</p><p class="au-num" id="auDuration">–</p></article>
+      </div>
+      <section class="au-card">
+        <h3>Évolution de l'audience</h3>
+        <div id="auChart"></div>
+        <p class="au-legend"><span class="k1"></span> Pages vues <span class="k2"></span> Visiteurs</p>
+      </section>
+      <div class="au-cols">
+        <section class="au-card"><h3>Pages les plus consultées</h3><div id="auPages"></div></section>
+        <section class="au-card"><h3>Pays d'origine</h3><div id="auCountries"></div></section>
+        <section class="au-card"><h3>Appareils utilisés</h3><div id="auDevices"></div></section>
+        <section class="au-card"><h3>Navigateurs</h3><div id="auBrowsers"></div></section>
+        <section class="au-card"><h3>Provenance des visites</h3><div id="auRefs"></div></section>
+        <section class="au-card"><h3>Inscrits et visiteurs</h3><div id="auMembers"></div></section>
+      </div>
+      <section class="au-card">
+        <h3>Historique des visites</h3>
+        <div class="au-tablewrap"><table class="au-table">
+          <thead><tr><th>Date</th><th>Page</th><th>Pays</th><th>Appareil</th><th>Navigateur</th><th>Provenance</th><th>Durée</th></tr></thead>
+          <tbody id="auHistoryBody"></tbody>
+        </table></div>
+        <p class="au-morewrap"><button type="button" class="btn btn-ghost btn-small" id="auMore" hidden>Afficher plus</button></p>
+      </section>
+      <p class="as-hint au-note">Mesure anonyme, sans cookie ni adresse IP enregistrée. Le « visiteur unique » est compté par jour : une même personne qui revient un autre jour compte à nouveau. Tes propres visites, le signal « Ne pas suivre » et les robots ne sont pas comptés.</p>
+    </div>
     <p class="form-error" id="statsError" style="display:none;"></p>
     <div class="as-actions" id="statsActions" hidden>
       <button type="button" class="btn btn-solid" id="statsRefresh">Actualiser</button>
@@ -389,6 +435,24 @@
   </div>
 </div>
 
+<!-- Avertissement avant la publication ou la modification de photos -->
+<div class="overlay" id="photoWarnOverlay" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="photoWarnTitle">
+    <h2 id="photoWarnTitle">Responsabilité des photos publiées</h2>
+    <p>Vous êtes responsable des photos que vous publiez sur ce site, notamment si elles représentent votre visage ou celui d'autres personnes.</p>
+    <p>Vous devez vous assurer de disposer des autorisations nécessaires à leur publication.</p>
+    <p>Le site voyages.escalesencouleurs.com n'est pas l'auteur des photos publiées par ses visiteurs. Chaque utilisateur reste responsable des photos qu'il met en ligne, de leur contenu et des autorisations nécessaires à leur publication.</p>
+    <p>En publiant des photos, vous confirmez être âgé(e) de 18 ans ou plus et être majeur(e). Vous êtes responsable des contenus et des images que vous partagez.</p>
+    <label class="terms-opt" for="photoWarnCheck">
+      <input type="checkbox" id="photoWarnCheck">
+      <span>Je confirme être âgé(e) de 18 ans ou plus, être majeur(e), être responsable des photos que je publie et disposer des autorisations nécessaires à leur diffusion.</span>
+    </label>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="photoWarnCancel">Annuler</button>
+      <button type="button" class="btn btn-solid" id="photoWarnOk" disabled>Confirmer et publier</button>
+    </div>
+  </div>
+</div>
 <input type="file" id="replacePhotoInput" accept="image/*" style="display:none">
 
 <!-- Guide & Aide : Guide Ultime, À propos, FAQ -->
@@ -517,7 +581,7 @@
       <div class="field">
         <label>Photos</label>
         <label class="upload-box" for="fileInput" id="uploadBox">
-          Cliquer pour ajouter des photos
+          Cliquer pour ajouter des photos (tu peux en choisir plusieurs d'un coup)
           <input type="file" id="fileInput" accept="image/*" multiple style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;">
         </label>
         <div style="display:flex;gap:8px;margin-top:10px;">
@@ -675,20 +739,16 @@
 <div class="contact-panel" id="contactPanel">
   <h3>Laisser un message</h3>
   <div class="field">
-    <label for="contactName">Ton nom ou pseudo</label>
+    <label for="contactName">Ton nom ou prénom</label>
     <input type="text" id="contactName" placeholder="Ton prénom">
   </div>
   <div class="field">
-    <label for="recipientSearch">Destinataire</label>
-    <select id="contactRecipient" style="display:none;"><option value=""></option></select>
-    <div class="country-picker" id="recipientPicker">
-      <input type="text" id="recipientSearch" placeholder="🔍 Saisissez le nom ou le pseudo de votre choix…" autocomplete="off">
-      <div class="country-list" id="recipientListBox"></div>
-    </div>
+    <label for="recipientFixed">Destinataire</label>
+    <input type="text" id="recipientFixed" class="locked" value="Dek" disabled aria-readonly="true">
   </div>
   <div class="field">
-    <label for="contactContact">Email</label>
-    <input type="text" id="contactContact" placeholder="ton-email@exemple.com">
+    <label for="contactContact">Ton e-mail (obligatoire)</label>
+    <input type="email" id="contactContact" placeholder="ton-email@exemple.com" required autocomplete="email" inputmode="email">
   </div>
   <div class="field">
     <label for="contactMessage">Message</label>
