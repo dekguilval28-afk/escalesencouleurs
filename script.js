@@ -478,73 +478,39 @@ document.getElementById('shareReqOverlay').addEventListener('click', e=>{
 });
 
 /* ===================== Messages de contact ===================== */
-let allMembers = [];
-let selectedRecipient = null; // {id, pseudo}
-
-async function loadRecipientOptions(){
-  if(!sb || allMembers.length) return;
+/* ----- Messagerie : le destinataire est toujours l'administrateur du site (case bloquée) ----- */
+const ADMIN_USER_ID = '82c5e139-3834-4906-915b-8c4ce2582a76';
+const ADMIN_PSEUDO_DEFAULT = 'Dek';   // affiché tout de suite ; remplacé par le pseudo actuel du compte si la lecture réussit
+let adminPseudo = null;
+async function loadAdminPseudo(){
+  const field = document.getElementById('recipientFixed');
+  if(adminPseudo){ field.value = adminPseudo; return; }
+  field.value = ADMIN_PSEUDO_DEFAULT;
+  if(!sb) return;
   try{
-    const { data } = await sb.from('profiles').select('id, pseudo').not('pseudo', 'is', null);
-    allMembers = data || [];
+    const { data } = await sb.from('profiles').select('pseudo').eq('id', ADMIN_USER_ID);
+    const pseudo = data && data[0] && data[0].pseudo;
+    if(pseudo){ adminPseudo = pseudo; field.value = pseudo; }
   }catch(e){}
 }
-
-function renderRecipientList(){
-  const q = normalizeText(document.getElementById('recipientSearch').value.trim());
-  const box = document.getElementById('recipientListBox');
-  box.innerHTML = '';
-  const matches = allMembers.filter(m => !q || normalizeText(m.pseudo).includes(q));
-  if(!matches.length){
-    box.innerHTML = '<div class="country-empty">Aucun membre trouvé</div>';
-    return;
-  }
-  matches.forEach(m=>{
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'country-item' + (selectedRecipient?.id === m.id ? ' selected' : '');
-    item.innerHTML = `<span>${escapeHtml(m.pseudo)}</span>${selectedRecipient?.id === m.id ? '<span class="check">✓</span>' : ''}`;
-    item.onclick = ()=>{
-      selectedRecipient = m;
-      document.getElementById('recipientSearch').value = m.pseudo;
-      document.getElementById('contactRecipient').value = m.id;
-      document.getElementById('recipientPicker').classList.remove('open');
-    };
-    box.appendChild(item);
-  });
-}
-
-document.getElementById('recipientSearch').addEventListener('focus', async ()=>{
-  document.getElementById('recipientPicker').classList.add('open');
-  if(!allMembers.length){
-    document.getElementById('recipientListBox').innerHTML = '<div class="country-empty">Chargement…</div>';
-    await loadRecipientOptions();
-  }
-  renderRecipientList();
-});
-document.getElementById('recipientSearch').addEventListener('input', (e)=>{
-  if(selectedRecipient && e.target.value !== selectedRecipient.pseudo){
-    selectedRecipient = null;
-    document.getElementById('contactRecipient').value = '';
-  }
-  renderRecipientList();
-});
-document.addEventListener('click', (e)=>{
-  const picker = document.getElementById('recipientPicker');
-  if(picker && !e.composedPath().includes(picker)){
-    picker.classList.remove('open');
-  }
-});
-
 document.getElementById('contactBubbleBtn').onclick = ()=>{
   document.getElementById('contactPanel').classList.toggle('open');
-  loadRecipientOptions();
+  loadAdminPseudo();
 };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+document.getElementById('contactContact').addEventListener('input', e => e.target.classList.remove('invalid'));
 document.getElementById('contactSend').onclick = async ()=>{
   const name = document.getElementById('contactName').value.trim();
-  const contact = document.getElementById('contactContact').value.trim();
+  const contactEl = document.getElementById('contactContact');
+  const contact = contactEl.value.trim();
   const message = document.getElementById('contactMessage').value.trim();
-  const recipient_id = selectedRecipient?.id || null;
-  const recipientLabel = selectedRecipient?.pseudo || null;
+  const recipient_id = ADMIN_USER_ID;
+  if(!EMAIL_RE.test(contact)){
+    contactEl.classList.add('invalid');
+    contactEl.focus();
+    toast(contact ? "Cette adresse e-mail ne semble pas valide." : "Ton e-mail est obligatoire.");
+    return;
+  }
   if(!message){ toast("Écris un message d'abord"); return; }
   if(!sb){
     toast("La messagerie sera active une fois Supabase connecté.");
@@ -553,17 +519,16 @@ document.getElementById('contactSend').onclick = async ()=>{
   try{
     const owner_token = crypto.randomUUID();
     const { error } = await sb.from('messages')
-      .insert({ name: name || null, contact: contact || null, message, owner_token, recipient_id });
+      .insert({ name: name || null, contact, message, owner_token, recipient_id });
     if(error) throw error;
     saveSentMessageLocally({ owner_token, message, created_at: new Date().toISOString() });
-    sb.functions.invoke('notify-contact', { body: { name, contact, message, recipient_id } }).catch(()=>{});
-    toast(recipientLabel ? `Message envoyé à ${recipientLabel} !` : "Message envoyé, merci !");
+    sb.functions.invoke('notify-contact', { body: { name, contact, message, recipient_id } })
+      .then(r => { if(r && r.error) console.warn('notify-contact :', r.error); })
+      .catch(e => console.warn('notify-contact :', e));
+    toast(`Message envoyé à ${adminPseudo || ADMIN_PSEUDO_DEFAULT} !`);
     document.getElementById('contactName').value = '';
-    document.getElementById('contactContact').value = '';
+    contactEl.value = '';
     document.getElementById('contactMessage').value = '';
-    document.getElementById('recipientSearch').value = '';
-    document.getElementById('contactRecipient').value = '';
-    selectedRecipient = null;
     document.getElementById('contactPanel').classList.remove('open');
   }catch(err){
     toast("Impossible d'envoyer le message.");
@@ -921,16 +886,25 @@ function blobToDataURL(blob){
 
 let pendingPhotos = []; // {blob, previewUrl} before save
 
+const UPLOAD_LABEL_DEFAULT = "Cliquer pour ajouter des photos (tu peux en choisir plusieurs d'un coup)";
+function setUploadLabel(text){
+  const box = document.getElementById('uploadBox');
+  const node = Array.from(box.childNodes).find(n => n.nodeType === 3 && n.nodeValue.trim());
+  if(node) node.nodeValue = ' ' + (text || UPLOAD_LABEL_DEFAULT) + ' ';
+}
 async function handleFiles(fileList){
-  for(const file of fileList){
-    if(!file.type.startsWith('image/')) continue;
+  const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
+  let skipped = 0;
+  for(let i = 0; i < files.length; i++){
+    setUploadLabel('Préparation des photos… ' + (i + 1) + '/' + files.length);
     try{
-      const blob = await resizeImage(file);
-      const previewUrl = URL.createObjectURL(blob);
-      pendingPhotos.push({blob, previewUrl});
-    }catch(e){ /* skip bad file */ }
+      const blob = await resizeImage(files[i]);
+      pendingPhotos.push({blob, previewUrl: URL.createObjectURL(blob)});
+      renderPreview();   // les miniatures apparaissent au fur et à mesure
+    }catch(e){ skipped++; }
   }
-  renderPreview();
+  setUploadLabel(null);
+  if(skipped) toast(skipped === 1 ? "Une photo n'a pas pu être lue." : skipped + " photos n'ont pas pu être lues.");
 }
 
 function renderPreview(){
@@ -962,12 +936,16 @@ async function uploadToSupabase(blob){
 async function photosToStorable(){
   // Returns array to store on the trip: either {id} (assets) or {url} (Supabase/dataURL/lien)
   const out = [];
+  const total = pendingPhotos.filter(p => !p.isUrl).length;
+  let done = 0;
+  const saveBtn = document.getElementById('saveTrip');
   for(const p of pendingPhotos){
     if(p.isUrl){
       out.push({url: p.previewUrl});
       continue;
     }
     if(storageMode === "supabase"){
+      if(saveBtn) saveBtn.textContent = 'Envoi des photos ' + (++done) + '/' + total + '…';
       try{
         const url = await uploadToSupabase(p.blob);
         out.push({url});
@@ -1392,7 +1370,11 @@ document.addEventListener('click', (e)=>{
 document.getElementById('cancelModal').onclick = closeModal;
 overlay.addEventListener('click', e=>{ if(e.target===overlay) closeModal(); });
 
-document.getElementById('fileInput').onchange = (e)=>{ handleFiles(e.target.files); e.target.value=''; };
+document.getElementById('fileInput').onchange = (e)=>{
+  const files = Array.from(e.target.files || []);   // copie : vider le champ ci-dessous viderait aussi la liste d'origine
+  e.target.value = '';
+  handleFiles(files);
+};
 document.getElementById('addPhotoUrl').onclick = ()=>{
   const input = document.getElementById('photoUrlInput');
   const url = input.value.trim();
@@ -1408,6 +1390,7 @@ form.addEventListener('submit', async (e)=>{
   const saveBtn = document.getElementById('saveTrip');
   const countryCodes = Array.from(document.getElementById('countrySelect').selectedOptions).map(o=>o.value);
   if(!countryCodes.length){ toast("Choisis au moins un pays"); return; }
+  if(pendingPhotos.length && !(await confirmPhotoResponsibility())) return;   // avertissement : seulement si des photos sont ajoutées
   saveBtn.disabled = true;
   saveBtn.textContent = "Enregistrement…";
   try{
@@ -1794,7 +1777,160 @@ async function loadAdminStats(){
   byId('statsGrid').hidden = false;
   byId('statsActions').hidden = false;
   status.textContent = 'Dernière mise à jour : ' + new Date().toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+  loadAudience();
 }
+/* ----- Mesure d'audience : tableau de bord (réservé à l'administrateur) ----- */
+const AU_TZ = 'Europe/Paris';
+const AU_PAGES = { '/':'Accueil et carnet', '/voyageur/(pseudo)':'Carnet d\u2019un voyageur (recherche par pseudo)', '/voyage/(lien)':'Carnet partagé par lien', '/mentions-legales':'Mentions légales', '/confidentialite':'Politique de confidentialité', '/conditions':'Conditions d\u2019utilisation', '/cookies':'Cookies' };
+const AU_DEVICES = { mobile:'Smartphone', tablet:'Tablette', desktop:'Ordinateur' };
+let auRange = { days: 30 }, auHistory = [], auShown = 50;
+const auEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+const auDay = t => new Date(t).toLocaleDateString('en-CA', { timeZone: AU_TZ });
+function auCountry(code){
+  if(!code) return 'Inconnu';
+  try{ return new Intl.DisplayNames(['fr'], { type:'region' }).of(code) || code; }catch(e){ return code; }
+}
+function auFlag(code){
+  return code && /^[A-Z]{2}$/.test(code) ? String.fromCodePoint(...[...code].map(ch => 127397 + ch.charCodeAt(0))) : '🌍';
+}
+function auDuration(s){
+  s = Math.round(s || 0);
+  if(!s) return '–';
+  if(s < 60) return s + ' s';
+  const m = Math.floor(s / 60), r = s % 60;
+  return m + ' min' + (r ? ' ' + r + ' s' : '');
+}
+const auAddDays = (day, n) => { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const auFmtDay = d => d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4);
+// instant (UTC) où l'horloge de Paris indique 00:00 ce jour-là
+function auParisStart(day){
+  const guess = Date.parse(day + 'T00:00:00Z');
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: AU_TZ, hour12: false, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit' }).formatToParts(new Date(guess));
+  const g = Object.fromEntries(parts.map(x => [x.type, x.value]));
+  const asUTC = Date.UTC(+g.year, +g.month - 1, +g.day, +g.hour % 24, +g.minute, +g.second);
+  return new Date(guess - (asUTC - guess));
+}
+// La période est toujours décrite en jours « heure de Paris » : mêmes jours pour la requête et pour le graphique
+function auPeriod(){
+  let fromDay, toDay;
+  if(auRange.from){ fromDay = auRange.from; toDay = auRange.to; }
+  else{ toDay = auDay(new Date()); fromDay = auAddDays(toDay, -(auRange.days - 1)); }
+  return { fromDay, toDay, from: auParisStart(fromDay), to: auParisStart(auAddDays(toDay, 1)) };
+}
+// Calcule toutes les statistiques à partir des lignes anonymes reçues
+function auCompute(rows, fromDay, toDay){
+  const sorted = rows.slice().sort((a, b) => new Date(a.t) - new Date(b.t));
+  const perDay = {}, pages = {}, countries = {}, devices = {}, browsers = {}, refs = {}, meta = {}, last = {};
+  const visitors = new Set(), members = new Set();
+  let durSum = 0, durN = 0, visits = 0;
+  const dayOf = d => perDay[d] || (perDay[d] = { views:0, visitors:new Set(), visits:0 });
+  sorted.forEach(r => {
+    const tm = new Date(r.t).getTime(), d = auDay(r.t);
+    visitors.add(r.v);
+    dayOf(d).views++; dayOf(d).visitors.add(r.v);
+    const pg = pages[r.p] || (pages[r.p] = { views:0, vis:new Set() }); pg.views++; pg.vis.add(r.v);
+    const co = countries[r.c || ''] || (countries[r.c || ''] = { views:0, vis:new Set() }); co.views++; co.vis.add(r.v);
+    if(r.s > 0){ durSum += r.s; durN++; }
+    const isNew = !(r.v in last) || tm - last[r.v] > 30 * 60 * 1000;
+    last[r.v] = tm;
+    if(isNew){ visits++; dayOf(d).visits++; const k = r.r || ''; refs[k] = (refs[k] || 0) + 1; }
+    if(!meta[r.v]){
+      meta[r.v] = true;
+      devices[r.d || '?'] = (devices[r.d || '?'] || 0) + 1;
+      browsers[r.b || 'Autre'] = (browsers[r.b || 'Autre'] || 0) + 1;
+    }
+    if(r.m) members.add(r.v);
+  });
+  const days = [];
+  for(let d = new Date(fromDay + 'T12:00:00Z'); ; d.setUTCDate(d.getUTCDate() + 1)){
+    const key = d.toISOString().slice(0, 10);
+    if(key > toDay) break;
+    const x = perDay[key];
+    days.push({ day:key, views:x ? x.views : 0, visitors:x ? x.visitors.size : 0, visits:x ? x.visits : 0 });
+  }
+  return { views:rows.length, visitors:visitors.size, visits, avgDur:durN ? durSum / durN : 0, days, pages, countries, devices, browsers, refs, memberVisitors:members.size };
+}
+function auBars(id, items, showPct){
+  const el = document.getElementById(id);
+  if(!items.length){ el.innerHTML = '<p class="as-hint">Aucune donnée sur cette période.</p>'; return; }
+  const total = items.reduce((s, i) => s + i.value, 0) || 1, max = Math.max(1, ...items.map(i => i.value));
+  el.innerHTML = items.map(i =>
+    '<div class="au-row"><div class="au-rowtop"><span>' + i.label + '</span><b>' + fmtInt(i.value) + (showPct === false ? '' : ' · ' + Math.round(i.value * 100 / total) + ' %') + '</b></div>' +
+    '<div class="au-track"><div class="au-fill" style="width:' + Math.max(3, i.value * 100 / max).toFixed(1) + '%"></div></div></div>').join('');
+}
+const auTop = (obj, n) => Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, n);
+function auChart(days){
+  const W = 720, H = 250, L = 44, R = 14, T = 14, B = 32;
+  const max = Math.max(1, ...days.map(d => d.views));
+  const nice = max <= 5 ? 5 : Math.ceil(max / 5) * 5;
+  const x = i => L + (days.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (days.length - 1));
+  const y = v => T + (H - T - B) * (1 - v / nice);
+  const pts = key => days.map((d, i) => x(i).toFixed(1) + ',' + y(d[key]).toFixed(1)).join(' ');
+  const fmt = k => k.slice(8, 10) + '/' + k.slice(5, 7);
+  let g = '';
+  for(let i = 0; i <= 4; i++){
+    const v = nice * i / 4, yy = y(v).toFixed(1);
+    g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '" class="au-grid"/><text x="' + (L - 8) + '" y="' + (Number(yy) + 4) + '" text-anchor="end" class="au-axis">' + Math.round(v) + '</text>';
+  }
+  const idx = days.length > 2 ? [0, Math.floor((days.length - 1) / 2), days.length - 1] : days.map((d, i) => i);
+  idx.forEach(i => { g += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle" class="au-axis">' + fmt(days[i].day) + '</text>'; });
+  const area = 'M' + x(0).toFixed(1) + ',' + y(0).toFixed(1) + ' L' + pts('views').split(' ').join(' L') + ' L' + x(days.length - 1).toFixed(1) + ',' + y(0).toFixed(1) + ' Z';
+  const dots = days.map((d, i) => '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(d.visitors).toFixed(1) + '" r="4" class="au-dot"><title>' + fmt(d.day) + ' : ' + d.views + ' pages vues, ' + d.visitors + ' visiteurs, ' + d.visits + ' visites</title></circle>').join('');
+  document.getElementById('auChart').innerHTML =
+    '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Évolution de l\u2019audience par jour">' + g +
+    '<path d="' + area + '" class="au-area"/><polyline points="' + pts('views') + '" class="au-line-views"/><polyline points="' + pts('visitors') + '" class="au-line-vis"/>' + dots + '</svg>';
+}
+function auRenderHistory(){
+  const rows = auHistory.slice(0, auShown).map(r =>
+    '<tr><td>' + new Date(r.t).toLocaleString('fr-FR', { timeZone:AU_TZ, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) + '</td>' +
+    '<td>' + auEsc(AU_PAGES[r.p] || r.p) + '</td><td>' + auFlag(r.c) + ' ' + auEsc(auCountry(r.c)) + '</td>' +
+    '<td>' + auEsc(AU_DEVICES[r.d] || r.d || '–') + '</td><td>' + auEsc((r.b || '–') + (r.o ? ' · ' + r.o : '')) + '</td>' +
+    '<td>' + auEsc(r.r || 'Accès direct') + '</td><td>' + auDuration(r.s) + '</td></tr>').join('');
+  document.getElementById('auHistoryBody').innerHTML = rows || '<tr><td colspan="7">Aucune visite sur cette période.</td></tr>';
+  document.getElementById('auMore').hidden = auShown >= auHistory.length;
+}
+async function loadAudience(){
+  const box = document.getElementById('audience'), st = document.getElementById('auStatus');
+  box.hidden = false;
+  st.textContent = 'Chargement des statistiques d\u2019audience…';
+  const { fromDay, toDay, from, to } = auPeriod();
+  const { data, error } = await sb.rpc('get_audience_events', { p_from: from.toISOString(), p_to: to.toISOString() });
+  if(error){ st.textContent = 'Statistiques d\u2019audience indisponibles : ' + friendlyDbError(error); return; }
+  if(!data){ st.textContent = 'Accès refusé.'; return; }
+  const rows = data.rows || [];
+  const s = auCompute(rows, fromDay, toDay);
+  const set = (id, v) => { document.getElementById(id).textContent = v; };
+  set('auVisitors', fmtInt(s.visitors)); set('auVisits', fmtInt(s.visits)); set('auViews', fmtInt(s.views)); set('auDuration', auDuration(s.avgDur));
+  auChart(s.days);
+  auBars('auPages', auTop(Object.fromEntries(Object.entries(s.pages).map(([k, v]) => [k, v.views])), 8).map(([k, v]) => ({ label: auEsc(AU_PAGES[k] || k), value: v })), false);
+  auBars('auCountries', Object.entries(s.countries).map(([k, v]) => [k, v.vis.size]).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => ({ label: auFlag(k) + ' ' + auEsc(auCountry(k)), value: v })));
+  auBars('auDevices', auTop(s.devices, 4).map(([k, v]) => ({ label: auEsc(AU_DEVICES[k] || k), value: v })));
+  auBars('auBrowsers', auTop(s.browsers, 6).map(([k, v]) => ({ label: auEsc(k), value: v })));
+  auBars('auRefs', auTop(s.refs, 6).map(([k, v]) => ({ label: auEsc(k || 'Accès direct'), value: v })));
+  auBars('auMembers', [{ label:'Connectés (inscrits)', value:s.memberVisitors }, { label:'Visiteurs sans compte', value:s.visitors - s.memberVisitors }].filter(i => i.value > 0));
+  auHistory = rows.slice().sort((a, b) => new Date(b.t) - new Date(a.t));
+  auShown = 50;
+  auRenderHistory();
+  const cut = data.total > rows.length ? ' · Période très chargée : seules les ' + fmtInt(rows.length) + ' visites les plus récentes sont affichées.' : '';
+  st.textContent = 'Période du ' + auFmtDay(fromDay) + ' au ' + auFmtDay(toDay) + cut;
+}
+document.getElementById('auRange').addEventListener('click', e => {
+  const b = e.target.closest('button[data-days]');
+  if(!b) return;
+  document.querySelectorAll('#auRange button').forEach(x => x.classList.toggle('on', x === b));
+  auRange = { days: Number(b.dataset.days) };
+  document.getElementById('auFrom').value = ''; document.getElementById('auTo').value = '';
+  loadAudience();
+});
+document.getElementById('auApply').addEventListener('click', () => {
+  const f = document.getElementById('auFrom').value, t = document.getElementById('auTo').value;
+  if(!f || !t || f > t){ document.getElementById('auStatus').textContent = 'Choisis une date de début et une date de fin valides.'; return; }
+  document.querySelectorAll('#auRange button').forEach(x => x.classList.remove('on'));
+  auRange = { from: f, to: t };
+  loadAudience();
+});
+document.getElementById('auMore').addEventListener('click', () => { auShown += 50; auRenderHistory(); });
+
 async function initAdminStats(){
   document.title = 'Statistiques — Escales en couleurs';
   const robots = document.createElement('meta');
@@ -1864,6 +2000,40 @@ function renderShareBar(container, url, title){
   cp.type = 'button'; cp.className = 'share-btn'; cp.textContent = 'Copier le lien';
   cp.onclick = () => { copyToClipboard(url).then(ok => toast(ok ? 'Lien copié !' : 'Copie impossible : copie le lien à la main.')); };
   row.appendChild(cp);
+}
+
+/* ----- Avertissement de responsabilité avant toute publication ou modification de photos ----- */
+function confirmPhotoResponsibility(){
+  return new Promise(resolve => {
+    const ov = document.getElementById('photoWarnOverlay');
+    const chk = document.getElementById('photoWarnCheck');
+    const ok = document.getElementById('photoWarnOk');
+    const cancel = document.getElementById('photoWarnCancel');
+    let done = false;
+    chk.checked = false; ok.disabled = true;
+    const finish = val => {
+      if(done) return;
+      done = true;
+      obs.disconnect();
+      window.removeEventListener('keydown', onKey, true);
+      chk.removeEventListener('change', onChk); ok.removeEventListener('click', onOk);
+      cancel.removeEventListener('click', onCancel); ov.removeEventListener('click', onBg);
+      ov.classList.remove('open'); ov.setAttribute('aria-hidden', 'true');
+      resolve(val);
+    };
+    const onChk = () => { ok.disabled = !chk.checked; };
+    const onOk = () => { if(!chk.checked){ toast("Coche la case pour continuer."); return; } finish(true); };
+    const onCancel = () => finish(false);
+    const onBg = e => { if(e.target === ov) finish(false); };
+    const onKey = e => { if(e.key === 'Escape'){ e.stopImmediatePropagation(); e.preventDefault(); finish(false); } };
+    const obs = new MutationObserver(() => { if(!ov.classList.contains('open')) finish(false); });
+    chk.addEventListener('change', onChk); ok.addEventListener('click', onOk);
+    cancel.addEventListener('click', onCancel); ov.addEventListener('click', onBg);
+    window.addEventListener('keydown', onKey, true);
+    ov.classList.add('open'); ov.setAttribute('aria-hidden', 'false');
+    obs.observe(ov, { attributes: true, attributeFilter: ['class'] });
+    setTimeout(() => chk.focus(), 50);
+  });
 }
 
 /* ----- Photos : supprimer ou remplacer une photo de ses PROPRES étapes, à tout moment ----- */
@@ -1939,6 +2109,7 @@ document.getElementById('replacePhotoInput').addEventListener('change', async e 
   photoBusy = true;
   let uploadedUrl = null;
   try{
+    if(!(await confirmPhotoResponsibility())) return;   // avertissement avant tout envoi (photoBusy est remis à false plus bas)
     toast('Envoi de la photo…');
     const blob = await resizeImage(file);
     let newPhoto;
