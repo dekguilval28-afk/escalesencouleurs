@@ -1163,6 +1163,18 @@
   </div>
 </div>
 
+<!-- Confirmation de la désactivation du partage -->
+<div class="overlay" id="shareConfirmOverlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="shareConfirmTitle">
+    <h2 id="shareConfirmTitle">Désactiver le partage</h2>
+    <p>Souhaitez-vous vraiment désactiver le partage de votre carnet de voyage ? Les personnes possédant votre lien ne pourront plus consulter votre carnet.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="shareConfirmCancel">Annuler</button>
+      <button type="button" class="btn btn-solid" id="shareConfirmOk">OK</button>
+    </div>
+  </div>
+</div>
+
 <!-- Avertissement avant la publication ou la modification de photos -->
 <div class="overlay" id="photoWarnOverlay" aria-hidden="true">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="photoWarnTitle">
@@ -3120,11 +3132,18 @@ async function renderShareNotebook(){
   const countTxt = n
     ? n + ' étape' + (n > 1 ? 's' : '') + ' dans ton carnet.'
     : "Ton carnet est vide pour l'instant : ajoute des étapes pour qu'il y ait quelque chose à montrer.";
-  if(!myShare || !myShare.enabled){
+  if(!myShare){
     body.innerHTML =
       '<p class="det-text">Génère un lien public unique : toute personne qui le reçoit (proches, amis, compagnons de route) pourra consulter ton itinéraire en lecture seule, sans compte et sans rien pouvoir modifier.</p>' +
       '<p class="adm-note">' + escapeHtml(countTxt) + '</p>' +
       '<div class="modal-actions" style="justify-content:flex-start;"><button type="button" class="btn btn-solid" data-sn="create">🔗 Générer mon lien de partage</button></div>';
+    return;
+  }
+  if(!myShare.enabled){
+    body.innerHTML =
+      '<p class="det-text">Le partage est désactivé : les personnes qui possédaient ton lien ne peuvent plus consulter ton carnet.</p>' +
+      '<p class="adm-note">' + escapeHtml(countTxt) + '</p>' +
+      '<div class="modal-actions" style="justify-content:flex-start;"><button type="button" class="btn btn-solid" data-sn="enable">Réactiver le partage</button></div>';
     return;
   }
   const url = shareNotebookUrl(myShare.token);
@@ -3136,11 +3155,9 @@ async function renderShareNotebook(){
       '<button type="button" class="btn btn-solid" id="shareNbCopy" data-sn="copy">Copier le lien</button></div>' +
     '<div id="shareNbBar" class="share-bar"></div>' +
     '<div class="sn-actions">' +
-      '<button type="button" class="btn btn-ghost btn-small" data-sn="regen">Nouveau lien</button>' +
       '<button type="button" class="btn btn-ghost btn-small" data-sn="disable">Désactiver le partage</button>' +
     '</div>' +
-    '<p class="adm-note"><b>Nouveau lien</b> : crée une nouvelle adresse, et l\u2019ancienne ne fonctionne plus (utile si le lien a trop circulé).</p>' +
-    '<p class="adm-note"><b>Désactiver le partage</b> : plus personne ne peut voir ton carnet avec ce lien, jusqu\u2019à ce que tu en génères un autre.</p>';
+    '<p class="adm-note"><b>Désactiver le partage</b> : plus personne ne peut voir ton carnet avec ce lien. Tu peux le réactiver à tout moment, le lien reste le même.</p>';
   renderShareBar(byId('shareNbBar'), url, 'Mon carnet de voyage');
 }
 
@@ -3167,19 +3184,29 @@ document.getElementById('shareNbBody').addEventListener('click', async e => {
     if(ok){ b.textContent = 'Copié ✔'; setTimeout(() => { b.textContent = 'Copier le lien'; }, 2000); }
     return;
   }
-  if(act === 'create' || act === 'regen'){
-    if(act === 'regen' && !confirm("Créer un nouveau lien ? L'ancien lien ne fonctionnera plus.")) return;
-    const token = (act === 'create' && myShare && myShare.token) ? myShare.token : newShareToken();
-    const ok = await dbRun(sb.from('shares').upsert({ user_id: currentUser.id, token, enabled: true }, { onConflict: 'user_id' }),
-      act === 'regen' ? 'Nouveau lien créé' : 'Lien de partage créé');
+  if(act === 'create'){
+    const token = (myShare && myShare.token) ? myShare.token : newShareToken();
+    const ok = await dbRun(sb.from('shares').upsert({ user_id: currentUser.id, token, enabled: true }, { onConflict: 'user_id' }), 'Lien de partage créé');
     if(ok) await renderShareNotebook();
     return;
   }
   if(act === 'disable'){
-    if(!confirm('Désactiver le partage ? Le lien ne fonctionnera plus pour personne.')) return;
-    const ok = await dbRun(sb.from('shares').update({ enabled: false }).eq('user_id', currentUser.id), 'Partage désactivé');
+    openOv('shareConfirmOverlay');
+    return;
+  }
+  if(act === 'enable'){
+    const ok = await dbRun(sb.from('shares').update({ enabled: true }).eq('user_id', currentUser.id), 'Partage réactivé');
     if(ok) await renderShareNotebook();
   }
+});
+
+/* Fenêtre de confirmation de la désactivation du partage */
+document.getElementById('shareConfirmCancel').addEventListener('click', () => closeOv('shareConfirmOverlay'));
+document.getElementById('shareConfirmOk').addEventListener('click', async () => {
+  closeOv('shareConfirmOverlay');
+  if(!currentUser) return;
+  const ok = await dbRun(sb.from('shares').update({ enabled: false }).eq('user_id', currentUser.id), 'Partage désactivé');
+  if(ok) await renderShareNotebook();
 });
 
 /* ----- Page publique /voyage/<identifiant> : lecture seule, sans compte ----- */
@@ -3215,7 +3242,7 @@ async function reloadSharedView(first){
       byId('svList').innerHTML = '';
       byId('svNote').textContent = '';
       byId('svShare').innerHTML = '';
-      if(SHARE_TOKEN) sharedSay('Ce lien n\u2019est plus valide', 'Le carnet n\u2019est plus partagé, ou le lien est incorrect. Demande un nouveau lien à son auteur.');
+      if(SHARE_TOKEN) sharedSay('Ce lien n\u2019est plus valide', 'Le carnet n\u2019est plus partagé, ou le lien est incorrect. Demande à son auteur de réactiver le partage.');
       else sharedSay("Ce pseudo n'existe pas ou le carnet est privé.", "Vérifie l'orthographe du pseudo, ou demande à ton proche d'autoriser la recherche par pseudo.");
       return;
     }
