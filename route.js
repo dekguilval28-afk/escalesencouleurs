@@ -1,0 +1,1 @@
+if(/^\/(voyage\/[A-Za-z0-9_-]{8,64}|voyageur\/[^\/]+)\/?$/.test(location.pathname))document.documentElement.classList.add('shared-mode');if(/^\/admin-stats\/?$/.test(location.pathname))document.documentElement.classList.add('admin-mode');
