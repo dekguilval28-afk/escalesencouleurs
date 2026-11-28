@@ -787,7 +787,6 @@
     <button data-net="x">X / Twitter</button>
     <button data-net="instagram">Instagram</button>
     <button data-net="tiktok">TikTok</button>
-    <button data-net="copy">Copier le lien</button>
   </div>
 </header>
 
@@ -920,6 +919,14 @@
         <button type="button" class="btn btn-ghost" id="svHome">← Retour à l'accueil</button>
       </div>
       <div class="share-bar share-bar-center" id="svShare"></div>
+    </div>
+    <div class="sv-filter" id="svFilter" style="display:none;margin:0 0 18px;">
+      <label for="svCountrySearch" style="display:block;font-size:13px;letter-spacing:1.2px;text-transform:uppercase;color:var(--ink-soft);font-weight:600;margin-bottom:8px;">Choisir un ou plusieurs pays</label>
+      <div class="country-picker" id="svPicker">
+        <input type="text" id="svCountrySearch" placeholder="🔍 Rechercher un pays…" autocomplete="off" style="width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:5px;background:var(--paper);color:var(--ink);font-size:13.5px;">
+        <div class="country-list" id="svCountryList"></div>
+      </div>
+      <div class="country-chips" id="svChips"></div>
     </div>
     <div id="svList"></div>
   </section>
@@ -3220,19 +3227,84 @@ async function reloadSharedView(first){
       list.length ? list.length + ' étape' + (list.length > 1 ? 's' : '') + ' · ' + countries.size + ' pays' : "Ce carnet ne contient pas encore d'étape.");
     byId('svNote').textContent = SHARE_TOKEN ? '' :
       'Seules les étapes que ' + pseudo + ' a choisi de rendre publiques sont affichées. La page se met à jour automatiquement.';
-    allPhotosFlat = [];
-    let html = '', lastYear = null;
-    list.forEach(t => {
-      const y = yearOf(t);
-      if(y !== lastYear){ html += '<div class="year-marker">' + escapeHtml(y) + '</div>'; lastYear = y; }
-      html += sharedCardHTML(t);
-    });
-    byId('svList').innerHTML = html;
+    sharedCurrentTrips = list;
+    renderSharedFilter();
+    renderSharedList();
     if(first || !byId('svShare').firstChild) renderShareBar(byId('svShare'), SITE_URL + location.pathname, 'Carnet de voyage de ' + pseudo);
   }catch(err){
     if(first) sharedSay('Impossible de charger ce carnet', 'Réessaie dans un instant.');
   }
 }
+/* ----- Carnet partagé : le visiteur choisit un ou plusieurs pays ----- */
+let sharedCurrentTrips = [];
+let svSelected = new Set();
+let svCodes = [];
+function renderSharedFilter(){
+  svCodes = Array.from(new Set(sharedCurrentTrips.map(t => t.countryCode))).filter(c => COUNTRY_MAP[c]);
+  svCodes.sort((a, b) => COUNTRY_MAP[a][1].localeCompare(COUNTRY_MAP[b][1], 'fr'));
+  document.getElementById('svFilter').style.display = svCodes.length ? 'block' : 'none';
+  Array.from(svSelected).forEach(c => { if(!svCodes.includes(c)) svSelected.delete(c); });
+  renderSvCountryOptions();
+  renderSvChips();
+}
+function renderSvCountryOptions(){
+  const q = normalizeText(document.getElementById('svCountrySearch').value.trim());
+  const box = document.getElementById('svCountryList');
+  box.innerHTML = '';
+  const shown = svCodes.filter(c => !q || normalizeText(COUNTRY_MAP[c][1]).includes(q));
+  if(!shown.length){ box.innerHTML = '<div class="country-empty">Aucun pays trouvé</div>'; return; }
+  shown.forEach(code => {
+    const on = svSelected.has(code);
+    const item = document.createElement('div');
+    item.className = 'country-item' + (on ? ' selected' : '');
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', on ? 'true' : 'false');
+    item.innerHTML = flagEmoji(code) + ' ' + escapeHtml(COUNTRY_MAP[code][1]) + (on ? '<span class="check">✓</span>' : '');
+    item.addEventListener('mousedown', e => e.preventDefault());
+    item.addEventListener('click', () => {
+      if(svSelected.has(code)) svSelected.delete(code); else svSelected.add(code);
+      renderSharedFilter();
+      renderSharedList();
+    });
+    box.appendChild(item);
+  });
+}
+function renderSvChips(){
+  const chips = document.getElementById('svChips');
+  chips.innerHTML = '';
+  svSelected.forEach(code => {
+    const chip = document.createElement('span');
+    chip.className = 'country-chip';
+    chip.appendChild(document.createTextNode(flagEmoji(code) + ' ' + COUNTRY_MAP[code][1]));
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.textContent = '×';
+    x.setAttribute('aria-label', 'Retirer ' + COUNTRY_MAP[code][1]);
+    x.onclick = () => { svSelected.delete(code); renderSharedFilter(); renderSharedList(); };
+    chip.appendChild(x);
+    chips.appendChild(chip);
+  });
+}
+function renderSharedList(){
+  allPhotosFlat = [];
+  const svList = document.getElementById('svList');
+  if(!svSelected.size){
+    svList.innerHTML = '<p class="country-empty">Choisis un ou plusieurs pays dans la liste ci-dessus pour découvrir leurs étapes, leurs descriptions et leurs photos.</p>';
+    return;
+  }
+  let html = '', lastYear = null;
+  sharedCurrentTrips.filter(t => svSelected.has(t.countryCode)).forEach(t => {
+    const y = yearOf(t);
+    if(y !== lastYear){ html += '<div class="year-marker">' + escapeHtml(y) + '</div>'; lastYear = y; }
+    html += sharedCardHTML(t);
+  });
+  svList.innerHTML = html || '<p class="country-empty">Aucune étape pour les pays choisis.</p>';
+}
+document.getElementById('svCountrySearch').addEventListener('focus', () => document.getElementById('svPicker').classList.add('open'));
+document.getElementById('svCountrySearch').addEventListener('click', () => document.getElementById('svPicker').classList.add('open'));
+document.getElementById('svCountrySearch').addEventListener('input', () => renderSvCountryOptions());
+document.addEventListener('click', e => { if(!e.target.isConnected) return; if(!document.getElementById('svPicker').contains(e.target)) document.getElementById('svPicker').classList.remove('open'); });
+
 async function initSharedView(){
   document.title = 'Carnet de voyage partagé — Escales en couleurs';
   const robots = document.createElement('meta');
@@ -3514,10 +3586,6 @@ function renderShareBar(container, url, title){
     n.onclick = () => { navigator.share({ title: title, text: text, url: url }).catch(() => {}); };
     row.appendChild(n);
   }
-  const cp = document.createElement('button');
-  cp.type = 'button'; cp.className = 'share-btn'; cp.textContent = 'Copier le lien';
-  cp.onclick = () => { copyToClipboard(url).then(ok => toast(ok ? 'Lien copié !' : 'Copie impossible : copie le lien à la main.')); };
-  row.appendChild(cp);
 }
 
 /* ----- Confirmation affichée sous les photos choisies (ajout et modification d'étape) ----- */
