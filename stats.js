@@ -8,7 +8,7 @@
 
 (function () {
   const SUPABASE_URL = 'https://gaazttgwdbpgxlznwikq.supabase.co';
-  const SUPABASE_KEY = 'VOTRE_CLE_ANON';
+  const SUPABASE_KEY = 'sb_publishable_7JF2hJhSzFjcCvKrhjR9zw_ss9s-edH';
 
   const headers = {
     apikey: SUPABASE_KEY,
