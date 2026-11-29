@@ -12,8 +12,7 @@
 
   const headers = {
     apikey: SUPABASE_KEY,
-    
-    'Content-Type': 'application/json'
+        'Content-Type': 'application/json'
   };
 
   // Enregistre une ligne dans pages_vues à chaque chargement de page
